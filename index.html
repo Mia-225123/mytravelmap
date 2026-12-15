@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#17332f">
+  <meta name="description" content="My Travel Map - 把你的每一次旅行，整理成一张可下载的旅程长图。">
+  <title>My Travel Map</title>
+  <link rel="preconnect" href="https://basemaps.cartocdn.com" crossorigin>
+  <link rel="preconnect" href="https://server.arcgisonline.com" crossorigin>
+  <link rel="dns-prefetch" href="https://overpass-api.de">
+  <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body class="auth-locked">
+  <section class="auth-screen" id="authScreen" aria-label="账号登录">
+    <div class="auth-story">
+      <a class="auth-brand" href="#" aria-label="My Travel Map">
+        <span class="auth-logo" aria-hidden="true">
+          <svg viewBox="0 0 44 44" fill="none">
+            <path d="M7 31.5 15.5 8l8.2 21L32 16l5 15.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="15.5" cy="8" r="3" fill="#e9b86a"/>
+            <circle cx="32" cy="16" r="3" fill="#e9b86a"/>
+          </svg>
+        </span>
+        <span><strong>My Travel Map</strong><small>把世界收进自己的地图</small></span>
+      </a>
+
+      <div class="auth-story-content">
+        <span class="auth-eyebrow">YOUR PERSONAL TRAVEL ARCHIVE</span>
+        <h1>每一次出发，<br>都值得被好好收藏。</h1>
+        <p>从计划、交通、餐饮、住宿与花费，到旅途中的照片和回忆。一个账号，收好你的全部旅程。</p>
+        <div class="auth-features">
+          <span><i>01</i> 独立账号与旅行空间</span>
+          <span><i>02</i> 计划与真实行程同时保存</span>
+          <span><i>03</i> 自动生成回忆册与分享文案</span>
+        </div>
+      </div>
+
+      <div class="auth-map-art" aria-hidden="true">
+        <span class="auth-route route-one"></span>
+        <span class="auth-route route-two"></span>
+        <span class="auth-point p1"></span>
+        <span class="auth-point p2"></span>
+        <span class="auth-point p3"></span>
+        <span class="auth-orbit"></span>
+        <span class="auth-coordinate">34.35° N · 134.05° E</span>
+      </div>
+      <p class="auth-story-foot">MY TRAVEL MAP · MADE FOR EVERY JOURNEY</p>
+    </div>
+
+    <div class="auth-entry">
+      <div class="auth-card">
+        <div class="auth-tabs" role="tablist" aria-label="账号方式">
+          <button class="auth-tab active" data-action="auth-tab" data-mode="login" role="tab">登录</button>
+          <button class="auth-tab" data-action="auth-tab" data-mode="register" role="tab">创建账号</button>
+        </div>
+
+        <div class="auth-form-heading">
+          <span class="auth-form-kicker" id="authFormKicker">WELCOME BACK</span>
+          <h2 id="authFormTitle">回到你的旅行地图</h2>
+          <p id="authFormDesc">使用你的账号 ID 和密码继续上次的旅程。</p>
+        </div>
+
+        <form class="auth-form" data-auth-form="login" autocomplete="on">
+          <label class="auth-field">
+            <span>账号 ID</span>
+            <input name="accountId" required minlength="3" maxlength="24" autocomplete="username" placeholder="例如 mia_travel">
+          </label>
+          <label class="auth-field">
+            <span>密码</span>
+            <input name="password" type="password" required minlength="6" maxlength="128" autocomplete="current-password" placeholder="至少 6 位">
+          </label>
+          <button class="auth-submit" type="submit">登录我的旅行地图 <span>→</span></button>
+        </form>
+
+        <form class="auth-form hidden" data-auth-form="register" autocomplete="on">
+          <div class="auth-field-row">
+            <label class="auth-field">
+              <span>账号 ID <button type="button" class="auth-generate" data-action="generate-account-id">随机生成</button></span>
+              <input name="accountId" required minlength="3" maxlength="24" pattern="[A-Za-z0-9][A-Za-z0-9_]{2,23}" autocomplete="username" placeholder="英文 / 数字 / 下划线">
+            </label>
+            <label class="auth-field">
+              <span>你的昵称</span>
+              <input name="displayName" required maxlength="30" autocomplete="nickname" placeholder="例如 Mia">
+            </label>
+          </div>
+          <label class="auth-field">
+            <span>设置密码</span>
+            <input name="password" type="password" required minlength="6" maxlength="128" autocomplete="new-password" placeholder="至少 6 位">
+          </label>
+          <label class="auth-field">
+            <span>确认密码</span>
+            <input name="confirmPassword" type="password" required minlength="6" maxlength="128" autocomplete="new-password" placeholder="再次输入密码">
+          </label>
+          <button class="auth-submit" type="submit">创建我的账号 <span>→</span></button>
+        </form>
+
+        <div class="auth-message" id="authMessage" role="status" aria-live="polite"></div>
+        <p class="auth-note">每位用户拥有唯一账号 ID。旅行数据保存在独立空间，不会与其他账号混在一起。</p>
+      </div>
+      <p class="auth-footer">安全登录 · 数据持久保存 · 随时可导出备份</p>
+    </div>
+  </section>
+
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="#" aria-label="My Travel Map 首页">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 44 44" fill="none">
+            <path d="M7 31.5 15.5 8l8.2 21L32 16l5 15.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="15.5" cy="8" r="3" fill="#e9b86a"/>
+            <circle cx="32" cy="16" r="3" fill="#e9b86a"/>
+          </svg>
+        </span>
+        <span>
+          <strong>My Travel Map</strong>
+          <small>把世界收进自己的地图</small>
+        </span>
+      </a>
+
+      <div class="sidebar-main">
+        <div class="sidebar-heading">
+          <span>我的旅行</span>
+          <button class="icon-button light" id="newProjectBtn" title="新建旅行计划" aria-label="新建旅行计划">+</button>
+        </div>
+        <div class="project-list" id="projectList"></div>
+
+        <button class="new-trip-card" id="newTripCard">
+          <span class="new-trip-icon">＋</span>
+          <span>
+            <strong>开启下一段旅程</strong>
+            <small>建立新的旅行计划</small>
+          </span>
+        </button>
+      </div>
+
+      <div class="sidebar-footer">
+        <button class="profile-card" id="dataMenuBtn">
+          <span class="avatar" id="profileAvatar">M</span>
+          <span class="profile-copy">
+            <strong id="profileName">我的旅行档案</strong>
+            <small id="profileAccount">账号资料加载中</small>
+          </span>
+          <span class="profile-dots">•••</span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <button class="mobile-menu icon-button" id="mobileMenuBtn" aria-label="打开菜单">☰</button>
+        <div class="breadcrumb">
+          <span>旅行项目</span>
+          <span class="breadcrumb-separator">/</span>
+          <strong id="breadcrumbName">加载中</strong>
+        </div>
+        <div class="topbar-actions">
+          <button class="button button-ghost project-settings-button" id="projectSettingsBtn" title="修改旅行日期与设置">旅行设置</button>
+          <button class="theme-trigger" id="themeBtn" title="切换旅行配色" aria-label="切换旅行配色">
+            <span class="theme-preview" id="themePreview"><i></i><i></i><i></i></span>
+            <span id="themeLabel">松林</span>
+          </button>
+          <button class="mode-toggle" id="travelModeBtn">
+            <span class="mode-dot"></span>
+            <span>行中模式</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="main-content" id="mainContent"></main>
+    </div>
+  </div>
+
+  <div class="scrim" id="scrim"></div>
+  <div id="modalRoot"></div>
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+  <div class="confetti-layer" id="confettiLayer" aria-hidden="true"></div>
+
+  <script src="./vendor/leaflet/leaflet.js"></script>
+  <script src="./assets/airports.js"></script>
+  <script src="./assets/places.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

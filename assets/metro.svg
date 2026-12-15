@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1150" viewBox="0 0 900 1150">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#eee2c9"/><stop offset="1" stop-color="#c9a879"/></linearGradient>
+    <radialGradient id="glow"><stop stop-color="#fff8df" stop-opacity=".95"/><stop offset="1" stop-color="#fff8df" stop-opacity="0"/></radialGradient>
+    <filter id="grain"><feTurbulence baseFrequency=".8" numOctaves="3"/><feComponentTransfer><feFuncA type="linear" slope=".08"/></feComponentTransfer></filter>
+  </defs>
+  <rect width="900" height="1150" fill="url(#bg)"/>
+  <ellipse cx="450" cy="290" rx="420" ry="350" fill="url(#glow)"/>
+  <g transform="translate(90 145)" fill="none" stroke="#7e5e40">
+    <path d="M45 810V335c0-182 143-325 315-325s315 143 315 325v475" stroke-width="22"/>
+    <path d="M116 810V345c0-140 110-250 244-250s244 110 244 250v465" stroke-width="8"/>
+    <path d="M0 810h720" stroke-width="32"/>
+    <path d="M80 810V382" stroke-width="5"/>
+    <path d="M640 810V382" stroke-width="5"/>
+  </g>
+  <g transform="translate(450 300)" fill="#f7e9c8">
+    <circle r="110" fill="#d3b073" opacity=".85"/>
+    <circle r="88" fill="#d3b073"/>
+    <path d="M0-88 16-17 88 0 16 16 0 88-16 16-88 0-16-17Z" fill="#efe0be"/>
+    <circle r="25" fill="#b28b53"/>
+  </g>
+  <g fill="#6e5139">
+    <circle cx="172" cy="497" r="18"/><circle cx="172" cy="623" r="18"/><circle cx="172" cy="749" r="18"/>
+    <circle cx="728" cy="497" r="18"/><circle cx="728" cy="623" r="18"/><circle cx="728" cy="749" r="18"/>
+  </g>
+  <g transform="translate(0 950)" fill="#5e4937">
+    <path d="M0 200V85L130 0l130 85v115z" fill="#80613f" opacity=".65"/>
+    <path d="M240 200V60l160-60 160 60v140z" fill="#73553b" opacity=".5"/>
+    <path d="M520 200V95L690 0l210 95v105z" fill="#8a6844" opacity=".55"/>
+  </g>
+  <rect width="900" height="1150" filter="url(#grain)" opacity=".35"/>
+</svg>

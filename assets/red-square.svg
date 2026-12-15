@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1150" viewBox="0 0 900 1150">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#a6bac2"/><stop offset=".45" stop-color="#dac0ae"/><stop offset="1" stop-color="#f1d8bc"/>
+    </linearGradient>
+    <linearGradient id="snow" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#f6efe6"/><stop offset="1" stop-color="#cfd9d4"/></linearGradient>
+    <filter id="noise"><feTurbulence baseFrequency=".6" numOctaves="2"/><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncA type="linear" slope=".07"/></feComponentTransfer></filter>
+  </defs>
+  <rect width="900" height="1150" fill="url(#sky)"/>
+  <circle cx="715" cy="247" r="130" fill="#f4d6ad" opacity=".34"/>
+  <path d="M0 745Q165 680 337 730t302-2q157-28 261 9v413H0Z" fill="url(#snow)"/>
+  <g transform="translate(466 170)" fill="#f0d2ab" opacity=".7">
+    <path d="M0 740V159h166v581z" fill="#a14d3b"/>
+    <path d="M55 160V74c0-30 24-54 54-54s54 24 54 54v86z" fill="#b55a43"/>
+    <path d="M109 20C77 68 63 112 63 161h92c0-51-15-94-46-141Z" fill="#3e7f6b"/>
+    <path d="M109 20V-9" stroke="#e9b86a" stroke-width="7" stroke-linecap="round"/>
+    <path d="M58 115c34 19 70 19 103 0" stroke="#f5dfbd" stroke-width="5" fill="none"/>
+    <path d="M66 142c29 16 59 16 87 0" stroke="#f5dfbd" stroke-width="5" fill="none"/>
+  </g>
+  <g transform="translate(125 288)">
+    <path d="M0 565V130h217v435z" fill="#8f4639"/>
+    <path d="M34 130V64L83 4l48 60v66z" fill="#743c35"/>
+    <path d="M54 164h80v35H54z" fill="#542d29"/>
+    <g fill="#dfb277"><circle cx="138" cy="226" r="9"/><circle cx="138" cy="280" r="9"/><circle cx="138" cy="334" r="9"/></g>
+    <path d="M83 565V431c0-24 16-44 37-44s37 20 37 44v134z" fill="#492a27"/>
+  </g>
+  <g transform="translate(29 480)" fill="#55352f">
+    <path d="M0 351V83h286v268z" fill="#9e4f3f"/>
+    <path d="M17 84h25V55h24v29h26V55h24v29h26V55h24v29h26V55h24v29h25v19H17z" fill="#7a3e35"/>
+    <path d="M34 126h54v61H34zM117 126h54v61h-54zM200 126h54v61h-54z" fill="#5c322c"/>
+  </g>
+  <g fill="none" stroke="#485d59" stroke-width="4" opacity=".7">
+    <path d="M0 816q36-45 72 0t72 0 72 0 72 0 72 0 72 0" transform="translate(110 0)"/>
+  </g>
+  <rect width="900" height="1150" filter="url(#noise)" opacity=".3"/>
+</svg>

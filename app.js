@@ -301,7 +301,7 @@
       .map((entry) => entry.place);
   }
 
-  async function searchRemotePlaces(query, filter) {
+  async function searchRemotePlaces(query, filter, bias) {
     if (!query.trim() || !["city", "station", "attraction", "food", "shopping", "lodging"].includes(filter)) return [];
     if (filter === "city") {
       try {
@@ -345,7 +345,7 @@
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 6500);
     try {
-      const response = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(query.trim())}&limit=12&lang=en&osm_tag=${tagMap[filter]}`, { signal: controller.signal });
+      const response = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(query.trim())}&limit=12${filter==="attraction"?"&osm_tag=tourism&osm_tag=historic&osm_tag=leisure&osm_tag=amenity:place_of_worship"+(bias?.lat&&bias?.lng?"&lat="+Number(bias.lat)+"&lon="+Number(bias.lng):""):"&lang=en&osm_tag="+tagMap[filter]}`, { signal: controller.signal });
       if (!response.ok) return [];
       const data = await response.json();
       return (data.features || []).map((feature) => {
@@ -357,7 +357,7 @@
           : filter === "station"
             ? props.osm_key === "railway" && ["station", "halt"].includes(props.osm_value)
             : filter === "attraction"
-              ? props.osm_key === "tourism" && ["attraction", "museum", "viewpoint", "gallery", "artwork"].includes(props.osm_value)
+              ? props.osm_key==="historic"||["attraction","museum","viewpoint","gallery","artwork","theme_park","zoo","aquarium","park","garden","place_of_worship"].includes(props.osm_value)
               : filter === "food"
                 ? props.osm_key === "amenity" && ["restaurant", "cafe", "bar", "fast_food"].includes(props.osm_value)
                 : filter === "shopping"
@@ -370,6 +370,8 @@
           id: `photon-${props.osm_type || "p"}-${props.osm_id || name}`,
           name,
           type: placeType,
+          countryCode:props.countrycode,
+          address:[props.city||props.locality,props.street,props.housenumber].filter(Boolean).join(" "),
           city: props.city || props.locality || props.district || "",
           country: props.country || "",
           subtitle: [props.city || props.locality, props.country, props.street].filter(Boolean).join(" · "),
@@ -442,7 +444,12 @@
     const filter = input.dataset.placeFilter || "";
     const query = input.dataset.placeAutocomplete === "project-destination"
       ? input.value.split(/→|->|\/|、|,|，/).pop().trim() : input.value;
+    const sight=filter==="attraction"&&input.form?.fillSight;
+    if(sight&&(!query.trim()||input.dataset.selectedLabel===query||/^https?:/i.test(query))){hidePlaceSuggestions();return}
     const localResults = searchPlaces(query, filter);
+    const city=sight?activeProject()?.cities.find(c=>c.id===findDay(activeProject(),input.form.elements.namedItem("dayId").value)?.cityId):null;
+    const nearby=p=>!city?.lat||!city?.lng||L.latLng(city.lat,city.lng).distanceTo([p.lat,p.lng])<100000;
+    if(sight)localResults.sort((a,b)=>Number(nearby(b))-Number(nearby(a)));
     if (filter === "city" && query.trim()) {
       const exact = localResults.find(p => normalizeSearch(p.name) === normalizeSearch(query));
       if (exact) localResults.splice(0, localResults.length, exact);
@@ -453,8 +460,23 @@
     renderPlaceSuggestions();
     if (!filter || filter === "airport" || query.trim().length < 2) return;
     placeSearchTimer = window.setTimeout(async () => {
-      const remoteResults = await searchRemotePlaces(query, filter);
+      if(sight){
+        const exact=localResults.filter(p=>normalizeSearch(p.name)===normalizeSearch(query)&&nearby(p));
+        if(exact.length===1&&!input.form.elements.namedItem("sightLocationLink").value&&serial===placeSearchSerial&&input.isConnected){
+          sight(exact[0],input);hidePlaceSuggestions();return;
+        }
+      }
+      const remoteResults = await searchRemotePlaces(query, filter,city);
       if (serial !== placeSearchSerial || activePlaceInput !== input || !input.isConnected) return;
+      if(sight){
+        remoteResults.sort((a,b)=>Number(nearby(b))-Number(nearby(a)));
+        const hits=remoteResults.filter(p=>nearby(p)&&normalizeSearch(p.name)===normalizeSearch(query));
+        if(!localResults.length&&hits.length===1&&!input.form.elements.namedItem("sightLocationLink").value){
+          sight(hits[0],input);hidePlaceSuggestions();return;
+        }
+        input.form.poiStatus.textContent=localResults.length||remoteResults.length?"请选择对应的景点，核对所在城市。":"未找到匹配地点，可手动填写地址和链接。";
+        if(document.activeElement!==input)return;
+      }
       if (filter === "city" && remoteResults.length) {
         const exactLocal = localResults.filter(p => normalizeSearch(p.name) === normalizeSearch(query));
         activePlaceSuggestions = remoteResults.some(p => p.exact) ? [] : exactLocal;
@@ -509,6 +531,9 @@
       input.cityChoices ||= new Map();
       input.cityChoices.set(normalizeSearch(label), place);
       return;
+    }
+    if(input.dataset.placeFilter==="attraction"&&input.form?.fillSight){
+      input.form.fillSight(place,input);return;
     }
     input.value = place.name;
     input.dataset.selectedLabel = place.name;
@@ -576,7 +601,7 @@
   async function resolvePlaceInput(input) {
     if (!input || !String(input.value || "").trim()) return;
     const filter = input.dataset.placeFilter || "";
-    if (filter === "city") return;
+    if (filter === "city" || filter==="attraction"&&input.form?.fillSight) return;
     const matches = searchPlaces(input.value, filter);
     if (matches.length) {
       const isTransportEndpoint = input.dataset.placeAutocomplete?.startsWith("segment-");
@@ -3597,30 +3622,39 @@
     const groups = buildCityGroups(project).map((group,index) => {
       const record = project.cities.find(c => c.id === group.id);
       const points = [];
-      function add(title, address, link, lat, lng, type) {
+      function add(title, address, link, lat, lng, type, date, time, devicePin) {
         const known = address && CURATED_PLACES.find(place=>place.address && normalizeSearch(place.address)===normalizeSearch(address));
-        const pin = parseMapLinkCoordinates(link) || parseMapLinkCoordinates(address)
+        const pin = (devicePin && parseMapLinkCoordinates([lat,lng].join(","))) || parseMapLinkCoordinates(link) || parseMapLinkCoordinates(address)
           || parseMapLinkCoordinates([lat,lng].join(",")) || (known ? {lat:known.lat,lng:known.lng} : null);
-        points.push({title, address:readableAddress(address), pin, type});
+        points.push({title, address:readableAddress(address), pin, type, date, time});
       }
       const hotel = group.accommodation;
-      if (hotel) add(hotel.hotelName,hotel.address,"",hotel.lat,hotel.lng,"stay");
+      if (hotel) add(hotel.hotelName,hotel.address,"",hotel.lat,hotel.lng,"stay",null,null,hotel.devicePin);
       for (const {day} of group.days) {
         for (const item of day.items || []) {
-          if (item.type !== "transport") add(item.title || item.location || TYPE_META[item.type]?.label, item.location,item.mapLink,item.lat,item.lng,item.type);
+          if (item.type !== "transport") add(item.title || item.location || TYPE_META[item.type]?.label, item.location,item.mapLink,item.lat,item.lng,item.type,day.date,item.time,item.devicePin);
         }
       }
       const center = parseMapLinkCoordinates([record?.lat,record?.lng].join(",")) || points.find(p=>p.pin)?.pin;
-      return {...group, points, center, color:routeColors[index % routeColors.length]};
+      const dates=[...new Set(group.days.map(d=>d.day.date).filter(Boolean))].sort();
+      return {...group, dates, points, center, color:routeColors[index % routeColors.length]};
     });
-    const legs = project.days.flatMap(day=>day.items.flatMap(item=>item.transportSegments || []));
-    for (const leg of legs) {
-      for (const side of ["from","to"]) {
-        const pin = parseMapLinkCoordinates([leg[side+"Lat"],leg[side+"Lng"]].join(","));
-        const group = groups.find(g=>g.city === leg[side+"City"]);
-        if (group && pin && !group.points.some(p=>p.title===leg[side])) {
-          group.points.push({title:leg[side],address:"",pin,type:"transport"});
-        }
+    const legs = [...project.days].sort((a,b)=>(a.date||"").localeCompare(b.date||"")).flatMap(day=>
+      day.items.flatMap(item=>(item.transportSegments||[]).map(seg=>({...seg,date:day.date}))));
+    for(const leg of legs) for(const side of ["from","to"]){
+      const name=leg[side]||"", city=leg[side+"City"];
+      const key=normalizeSearch(name);
+      const code=name.match(/\b[A-Z]{3}\b/)?.[0];
+      const known=name && ((code && PLACES.find(p=>p.iata===code))||PLACES.find(p=>normalizeSearch(p.name)===key));
+      const group=groups.find(g=>[g.city,project.cities.find(c=>c.id===g.id)?.canonicalName].filter(Boolean)
+        .some(n=>[city,known?.city,name].filter(Boolean).some(v=>normalizeSearch(n)===normalizeSearch(v))))
+        ||groups.filter(g=>g.city.length>1&&name.includes(g.city)).sort((a,b)=>b.city.length-a.city.length)[0];
+      const pin=parseMapLinkCoordinates([leg[side+"Lat"],leg[side+"Lng"]].join(","))||parseMapLinkCoordinates(name)
+        ||(known && parseMapLinkCoordinates([known.lat,known.lng].join(",")))||group?.points.find(p=>name&&normalizeSearch(p.title)===key)?.pin;
+      leg[side+"Stop"]={group,pin};
+      if(group&&pin){
+        group.center ||= pin;
+        if(!group.points.some(p=>p.title===name))group.points.push({title:name||group.city,address:"",pin,type:"transport"});
       }
     }
     return {groups,legs};
@@ -3632,10 +3666,11 @@
     const countries = [...new Set(groups.map(g=>g.country).filter(Boolean))];
     return `<section class="atlas">
       <header><h2><b>${tripDays(project)} 天</b> ${escapeHtml(project.title)} · 行程地图</h2>
-      <div><button class="button button-ghost button-small" data-action="download-poster-svg">SVG</button>
-      <button class="button button-primary button-small" data-action="download-poster-png">${icon("download")} 下载 PNG</button></div></header>
-      <nav>${countries.map(c=>countryFlag(c)).join(" ")} <button data-region="-1">全程</button>${groups.map((g,i)=>`<button data-region="${i}">${escapeHtml(g.city)} · ${g.days.length}天</button>`).join(" → ")}</nav>
-      <div class="atlas-stage"><div id="journey-map"></div><aside class="route-key"><span>✈ 航班 ┄┄</span>　陆路 ┄┄</aside></div>
+      <div><button class="button button-primary button-small" data-action="download-poster-png">${icon("download")} 下载当前地图</button>
+      <button class="button button-ghost button-small" data-action="download-poster-svg">地图 SVG</button>
+      <button class="button button-soft button-small" data-action="download-schedule">${icon("calendar")} 下载行程安排</button></div></header>
+      <nav>${countries.map(c=>countryFlag(c)).join(" ")} <button data-region="-1">全程</button>${groups.map((g,i)=>`<button data-region="${i}">${escapeHtml(g.city)} · ${g.dates.length}天</button>`).join(" → ")}</nav>
+      <nav class="day-picker" aria-label="按天查看"></nav><div class="map-note" role="status"></div><div class="atlas-stage"><div id="journey-map"></div><aside class="route-key"><span>✈ 航班 ┄┄</span>　陆路 ┄┄</aside></div>
       <div class="atlas-cards">${groups.map((g,i)=>{
         const indexes = g.days.map(d=>calendarDays(project.startDate,d.day.date));
         const photo = project.photos.find(p=>g.days.some(d=>d.day.id===p.dayId));
@@ -3659,21 +3694,24 @@
     const layer = L.layerGroup().addTo(map);
     let selected = -1;
     const controls = node.closest(".atlas");
-    const stops = new Map();
-    function endpoint(leg,side) {
-      const city = leg[side+"City"];
-      const center = groups.find(g=>g.city===city)?.center;
-      if (center) return center;
-      const key = city || leg[side];
-      if (!stops.has(key)) {
-        const pin = parseMapLinkCoordinates([leg[side+"Lat"],leg[side+"Lng"]].join(","));
-        if (pin) stops.set(key,pin);
-      }
-      return stops.get(key);
+    const picker=controls.querySelector(".day-picker");
+    const overview=[];
+    for(const leg of legs){
+      const from=leg.fromStop,to=leg.toStop;
+      const same=from.group&&from.group===to.group;
+      const a=same?from.pin:from.group?.center||from.pin;
+      const b=same?to.pin:to.group?.center||to.pin;
+      if(a&&b&&L.latLng(a).distanceTo(b)>1)overview.push({a,b,mode:leg.mode,leg});
     }
-    function show(index, place) {
+    const ordered=[...groups].filter(g=>g.center).sort((a,b)=>(a.dates[0]||"9999").localeCompare(b.dates[0]||"9999"));
+    for(let i=1;i<ordered.length;i++){
+      const a=ordered[i-1].center,b=ordered[i].center;
+      if(!overview.some(r=>(r.a===a&&r.b===b)||(r.a===b&&r.b===a)))overview.push({a,b,guide:true});
+    }
+    let routes=[];
+    function show(index, place, date="") {
       selected = index;
-      controls.querySelectorAll("nav button").forEach(btn=>btn.classList.toggle("current",Number(btn.dataset.region)===index));
+      controls.querySelectorAll("nav [data-region]").forEach(btn=>btn.classList.toggle("current",Number(btn.dataset.region)===index));
       layer.clearLayers();
       const group = groups[index];
       const pins = new Map();
@@ -3685,17 +3723,41 @@
         entry.names.add(title);
         if (address) entry.addresses.add(address);
       }
-      if (group) {
-        group.points.forEach(p=>add(p.pin,p.title,p.address,group.color));
-        if (!pins.size) add(group.center,group.city,"",group.color);
-      } else {
-        groups.forEach(g=>add(g.center,g.city,g.country,g.color));
-        for (const leg of legs) {
-          for (const side of ["from","to"]) {
-            const city = leg[side+"City"];
-            if (!groups.some(g=>g.city===city)) add(endpoint(leg,side),city || leg[side],leg[side],"#244480");
-          }
+      picker.replaceChildren();
+      if(group)for(const [i,d] of ["",...group.dates].entries()){
+        const button=document.createElement("button");
+        button.textContent=i?"Day "+i+" · "+d.slice(5).replace("-","/"):"全部日期";
+        button.classList.toggle("current",date===d);
+        button.onclick=()=>show(index,null,d);
+        picker.append(button);
+      }
+      node.dataset.scope=group?group.city+(date?"-"+date:""):"全程";
+      const note=controls.querySelector(".map-note");
+      note.textContent="";
+      controls.querySelector(".route-key").textContent=group?"➤ 行程顺序":"✈ 航班　🚆 陆路　灰线 · 城市顺序";
+      routes=[];
+      if(group){
+        const points=group.points.filter(p=>!date||p.date===date);
+        points.forEach(p=>add(p.pin,p.title,p.address,group.color));
+        for(const d of date?[date]:group.dates){
+          const list=points.filter(p=>p.date===d&&p.pin).sort((a,b)=>(a.time||"99").localeCompare(b.time||"99"));
+          list.slice(1).forEach((p,i)=>routes.push({a:list[i].pin,b:p.pin,local:true,color:group.color}));
         }
+        if(!date)for(const {fromStop:a,toStop:b,mode} of legs)
+          if(a.group===group&&b.group===group&&a.pin&&b.pin)routes.push({a:a.pin,b:b.pin,mode});
+        const missing=points.filter(p=>!p.pin).length;
+        if(!pins.size)note.textContent="暂无可定位的地点，请为安排补充地图坐标或带坐标的链接。";
+        else if(missing)note.textContent=missing+" 个地点待定位，连线仅包含已定位地点。";
+        if(!pins.size&&!date)add(group.center,group.city,"",group.color);
+      }else{
+        routes=overview;
+        groups.forEach(g=>add(g.center,g.city,g.country,g.color));
+        for(const r of overview)if(r.leg)for(const side of ["from","to"]){
+          const pin=side==="from"?r.a:r.b;
+          if(!pins.has([pin.lat,pin.lng].join(",")))add(pin,r.leg[side]||r.leg[side+"City"],"","#244480");
+        }
+        const missing=legs.length-overview.filter(r=>r.leg).length;
+        if(missing)note.textContent=missing+" 段交通缺少不同的起终点，请在交通编辑中选择车站或机场。";
       }
       for (const entry of pins.values()) {
         const {pin,color,names,addresses} = entry;
@@ -3708,32 +3770,28 @@
         map.setView(focus.pin,16,{animate:false});
         pins.get([focus.pin.lat,focus.pin.lng].join(",")).marker.openPopup();
       } else if (pins.size) map.fitBounds([...pins.values()].map(p=>p.pin),{padding:[55,66],maxZoom:group?15:9,animate:false});
-      else map.setView([30,15],2);
+      else if(group?.center)map.setView(group.center,12);else map.setView([30,15],2);
       map.routePins = [...pins.values()];
       paint();
     }
     const overlay = document.createElementNS("http://www.w3.org/2000/svg","svg");
     overlay.classList.add("route-overlay");
     node.append(overlay);
-    const routes = legs.length ? legs.map(leg=>{
-      const end = side=>endpoint(leg,side);
-      return {a:end("from"),b:end("to"),mode:leg.mode};
-    }) : groups.slice(1).map((g,i)=>({a:groups[i].center,b:g.center}));
     function paint() {
       const {x:w,y:h}=map.getSize();
       const xy = pin=>map.latLngToContainerPoint(pin);
       let svg="";
       const boxes=[];
-      if (selected<0) for (const {a,b,mode} of routes) {
+      for (const {a,b,mode,local,guide,color:ink} of routes) {
         if (!a || !b) continue;
         const start=xy(a), end=xy(b), dx=end.x-start.x, dy=end.y-start.y;
-        if (Math.hypot(dx,dy)<18) continue;
+        if (Math.hypot(dx,dy)<2) continue;
         const x=(start.x+end.x)/2, y=(start.y+end.y)/2;
-        const color=mode==="plane"?"#cf6114":"#204d91";
+        const color=ink||(guide?"#778698":mode==="plane"?"#cf6114":"#204d91");
         const angle=Math.atan2(dy,dx)*180/Math.PI;
-        const symbol=({plane:"✈",train:"🚆",highspeed:"🚄",longbus:"🚌",bus:"🚌",ferry:"⛴"})[mode] || "➤";
-        svg+=`<path d="M${start.x} ${start.y} Q${x+dy*.22} ${y-dx*.22} ${end.x} ${end.y}" stroke="${color}" fill="none" stroke-width="2.2" stroke-dasharray="6 5"/>
-        <text transform="translate(${x+dy*.11} ${y-dx*.11}) rotate(${symbol==="✈"||symbol==="➤"?angle:0})" fill="${color}" stroke="white" stroke-width="3" paint-order="stroke" font-size="24" text-anchor="middle" dy="7">${symbol}</text>`;
+        const symbol=local||guide?"➤":({plane:"✈",train:"🚆",highspeed:"🚄",longbus:"🚌",bus:"🚌",ferry:"⛴"})[mode] || "➤";
+        svg+=`<path d="M${start.x} ${start.y} Q${x+dy*(local?0:.22)} ${y-dx*(local?0:.22)} ${end.x} ${end.y}" stroke="${color}" fill="none" stroke-width="2.2" stroke-dasharray="6 5"/>
+        <text transform="translate(${x+dy*(local?0:.11)} ${y-dx*(local?0:.11)}) rotate(${symbol==="✈"||symbol==="➤"?angle:0})" fill="${color}" stroke="white" stroke-width="3" paint-order="stroke" font-size="${local||guide?15:24}" text-anchor="middle" dy="7">${symbol}</text>`;
       }
       const visible=(map.routePins||[]).map(p=>({...p,...xy(p.pin)})).filter(p=>p.x>=0&&p.y>=0&&p.x<=w&&p.y<=h);
       visible.forEach(({x,y,color})=>{
@@ -3770,8 +3828,8 @@
     const node=document.querySelector("#journey-map");
     if (!node) return;
     const rect=node.getBoundingClientRect();
+    const scope=node.dataset.scope;
     const scale=1800/rect.width;
-    const {groups}=journeyData(project);
     const mapHeight=Math.round(rect.height*scale);
     const overlay=node.querySelector(".route-overlay").innerHTML;
     const land=node.querySelector(".leaflet-land-pane svg");
@@ -3780,7 +3838,8 @@
     const images=await Promise.all([...node.querySelectorAll(".leaflet-tile")].map(async img=>{
       const box=img.getBoundingClientRect();
       if(box.right<rect.left||box.left>rect.right||box.bottom<rect.top||box.top>rect.bottom) return "";
-      try { await img.decode(); } catch { return ""; }
+      try { await Promise.race([img.decode(),new Promise(resolve=>setTimeout(resolve,3500))]); } catch { return ""; }
+      if(!img.complete||!img.naturalWidth)return "";
       const tile=document.createElement("canvas");
       tile.width=img.naturalWidth;
       tile.height=img.naturalHeight;
@@ -3788,26 +3847,10 @@
       const src=tile.toDataURL();
       return src.startsWith("data:image/")?`<image x="${box.left-rect.left}" y="${box.top-rect.top}" width="${box.width+.4}" height="${box.height+.4}" href="${src}"/>`:"";
     }));
-    let y=mapHeight+195;
-    let body="";
-    for(const g of groups) {
-      body+=`<text x="65" y="${y}" font-size="36" font-weight="700" fill="${g.color}">${escapeHtml(g.city)} · ${g.days.length} 天</text>`;
-      y+=50;
-      for(const p of g.points) {
-        const line=[p.title,p.address,p.pin?"":"待定位"].filter(Boolean).join("   ·   ");
-        for (const part of line.match(/.{1,62}/gu)||[]) {
-          body+=`<text x="72" y="${y}" font-size="25">${escapeHtml(part)}</text>`;
-          y+=39;
-        }
-      }
-      y+=49;
-    }
-    const height=y+30;
-    const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="${height}" fill="#132951" font-family="Arial,PingFang SC,sans-serif">
-      <rect width="100%" height="100%" fill="#fffefa"/><text x="60" y="81" font-size="52" font-weight="700">${tripDays(project)} 天 · ${escapeHtml(project.title)} · 行程地图</text>
-      <svg y="120" width="1800" height="${mapHeight}" viewBox="0 0 ${rect.width} ${rect.height}"><rect width="100%" height="100%" fill="#dceef4"/>${fallback}${images.join("")}${overlay}
-      <text x="12" y="${rect.height-8}" font-size="11">© OpenStreetMap contributors</text></svg>${body}</svg>`;
-    if(format==="svg") return downloadBlob(svg,safeFilename(project.title)+"-旅程图.svg","image/svg+xml");
+    const height=mapHeight;
+    const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="${height}" viewBox="0 0 ${rect.width} ${rect.height}" font-family="Arial,PingFang SC,sans-serif"><rect width="100%" height="100%" fill="#dceef4"/>${fallback}${images.join("")}${overlay}
+      <text x="10" y="${rect.height-8}" fill="#132951" stroke="white" stroke-width="3" paint-order="stroke" font-size="11">© OpenStreetMap contributors</text></svg>`;
+    if(format==="svg") return downloadBlob(svg,safeFilename(project.title+"-"+scope)+"-地图.svg","image/svg+xml");
     const image=new Image();
     image.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg);
     await image.decode();
@@ -3815,7 +3858,50 @@
     canvas.width=1800;
     canvas.height=height;
     canvas.getContext("2d").drawImage(image,0,0);
-    canvas.toBlob(blob=>blob && downloadBlob(blob,safeFilename(project.title)+"-旅程图.png","image/png"));
+    canvas.toBlob(blob=>blob && downloadBlob(blob,safeFilename(project.title+"-"+scope)+"-地图.png","image/png"));
+  }
+
+  function downloadSchedule(project){
+    const canvas=document.createElement("canvas"),ctx=canvas.getContext("2d");
+    const rows=[];
+    function wrap(text,x,size,color,bold=false){
+      const font=(bold?"700 ":"400 ")+size+"px Arial, PingFang SC, sans-serif";
+      ctx.font=font;
+      let line="";
+      for(const ch of String(text)){
+        if(ctx.measureText(line+ch).width>1220-x){rows.push({line,x,font,color,size});line=""}
+        line+=ch;
+      }
+      if(line)rows.push({line,x,font,color,size});
+    }
+    wrap(project.title+" · 行程安排",60,48,"#193561",true);
+    wrap([project.startDate,project.endDate].join(" — "),60,27,"#567085");
+    for(const day of [...project.days].sort((a,b)=>(a.date||"").localeCompare(b.date||""))){
+      const city=project.cities.find(c=>c.id===day.cityId);
+      const color=routeColors[(calendarDays(project.startDate,day.date)||1)%routeColors.length];
+      wrap("Day "+tripDayLabel(project,day)+"    "+day.date+"    "+(city?.name||day.city||""),60,36,color,true);
+      if(city?.accommodation?.hotelName)wrap("住宿 · "+city.accommodation.hotelName,90,25,"#54756c");
+      if(!day.items.length)wrap("自由安排",90,28,"#657890");
+      for(const item of [...day.items].sort((a,b)=>(a.time||"99").localeCompare(b.time||"99"))){
+        if(item.transportSegments?.length){
+          for(const leg of item.transportSegments)wrap([leg.startTime,TRANSPORT_MODES[leg.mode]||"交通",leg.from,"→",leg.to].filter(Boolean).join("   "),90,30,"#234471");
+        }else{
+          wrap([item.time,item.title||TYPE_META[item.type]?.label].filter(Boolean).join("    "),90,30,"#193561");
+          if(item.location)wrap(readableAddress(item.location),110,24,"#567085");
+        }
+        if(item.notes)wrap(item.notes,110,24,"#567085");
+      }
+    }
+    const h=120+rows.reduce((n,r)=>n+r.size+(r.size===36?60:21),0);
+    const k=Math.min(1,14000/h,Math.sqrt(15000000/(1280*h)));
+    canvas.width=Math.ceil(1280*k);canvas.height=Math.ceil(h*k);
+    ctx.scale(k,k);ctx.fillStyle="#fffaf1";ctx.fillRect(0,0,1280,h);
+    let y=50;
+    for(const r of rows){
+      if(r.size===36){y+=39;ctx.fillStyle=r.color+"19";ctx.fillRect(38,y-11,1204,68)}
+      y+=r.size;ctx.fillStyle=r.color;ctx.font=r.font;ctx.fillText(r.line,r.x,y);y+=21;
+    }
+    canvas.toBlob(blob=>blob?downloadBlob(blob,safeFilename(project.title)+"-行程安排.png","image/png"):toast("图片生成失败，请重试","!"));
   }
 
   function countryFlag(name) {
@@ -4304,12 +4390,12 @@
           <div class="form-grid">
             <div class="form-field full">
               <label>旅行项目名称 <span>*</span></label>
-              <input class="form-control" name="title" required placeholder="例如：俄罗斯 9 天 8 晚旅行计划" value="">
+              <input class="form-control" name="title" required placeholder="例如：江南五日游" value="">
             </div>
             <div class="form-field">
               <label>目的地 <span>*</span></label>
-              <input class="form-control" name="destination" required data-place-autocomplete="project-destination" data-place-filter="city" autocomplete="off" placeholder="例如：圣彼得堡 / 摩尔曼斯克 / 莫斯科">
-              <div class="form-help">多个城市用“/”分隔。同名城市可输入“美国 巴黎”指定国家。</div>
+              <input class="form-control" name="destination" required data-place-autocomplete="project-destination" data-place-filter="city" autocomplete="off" placeholder="例如：杭州 / 苏州 / 上海">
+              <div class="form-help">按游览顺序填写城市，多个城市用“/”分隔。重名时可在城市前加国家，如“法国 巴黎”。</div>
             </div>
             <div class="form-field">
               <label>同行人数</label>
@@ -4566,11 +4652,14 @@
     const isTransport = type === "transport";
     if (titleField) titleField.classList.toggle("hidden", isTransport);
     if (title) {
+      if(type==="sight"){title.dataset.placeAutocomplete="sight-title";title.dataset.placeFilter="attraction";title.autocomplete="off"}
+      else{delete title.dataset.placeAutocomplete;delete title.dataset.placeFilter}
       title.required = ["food", "other", "shopping"].includes(type);
       title.placeholder = type === "food" ? "餐厅或咖啡馆名称" : type === "shopping" ? "购物地点名称" : "安排名称，可不填";
     }
     if (titleLabel) titleLabel.textContent = type === "food" ? "名称" : type === "shopping" ? "地点" : "安排名称";
     const location = form.querySelector('input[name="location"]');
+    if(form.drawSight&&type==="sight")requestAnimationFrame(form.drawSight);
     if (location) {
       location.placeholder = type === "sight" ? "景点名称或完整地址" : type === "food" ? "餐厅地址" : type === "shopping" ? "购买地址" : "地点或地址";
       location.dataset.placeFilter = type === "sight" ? "attraction" : type === "food" ? "food" : type === "shopping" ? "shopping" : "";
@@ -4582,7 +4671,157 @@
     form.querySelectorAll("[data-transport-row]").forEach(updateTransportModeFields);
   }
 
+  function positionTools(){
+    return `<div data-position-tools style="margin-top:10px;display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px">
+      <button type="button" class="button button-soft button-small" data-locate style="min-height:40px">${icon("pin")} 使用当前位置</button>
+      <button type="button" class="button button-ghost button-small" data-restore>恢复原地址定位</button>
+      <small role="status" style="width:100%;font-size:13px;line-height:1.5;color:var(--ink-soft)"></small>
+    </div>`;
+  }
+
+  function bindPosition(form,record){
+    if(!form)return;
+    const tools=form.querySelector("[data-position-tools]");
+    const locate=tools.querySelector("[data-locate]"),restore=tools.querySelector("[data-restore]");
+    const message=tools.querySelector("small"), fields=form.elements;
+    const address=fields.namedItem("address"),link=fields.namedItem("sightLocationLink");
+    const lat=fields.namedItem("lat"),lng=fields.namedItem("lng");
+    const original=record.devicePin;
+    let request=0;
+    function display(pin,info=""){
+      form.devicePin=pin;
+      form.locating=false;
+      locate.disabled=false;
+      restore.style.display=pin?"":"none";
+      if(address){
+        address.required=!pin;
+        address.previousElementSibling.textContent=pin?"酒店地址（选填）":"酒店地址 *";
+      }
+      if(link)link.parentElement.querySelector("label").textContent=pin?"地点链接（备用）":"地点链接";
+      if(pin){
+        lat.value=pin.lat;lng.value=pin.lng;
+        const error=Math.ceil(pin.accuracy);
+        message.textContent=info+"优先使用现场定位"+(error?"，精度约 "+error+" 米":"")+"。"+(error>100?"范围较大，建议到开阔处重新定位。":"")+"保存后生效，原链接保留。";
+      }else message.textContent=info+"仅获取一次位置，保存后用于此地点。";
+      if(address)updateAccommodationMapPreview(form);
+      form.drawSight?.();
+    }
+    display(original||null);
+    restore.onclick=()=>{
+      request++;
+      const previous=form.devicePin.previous;
+      lat.value=previous?.lat??"";lng.value=previous?.lng??"";
+      display(null,"已恢复地址定位。");
+      if(link)updateSightLink(form);
+    };
+    locate.onclick=()=>{
+      if(!window.isSecureContext||!navigator.geolocation){
+        display(form.devicePin,"请在支持定位的浏览器中通过 HTTPS 打开。");
+        return;
+      }
+      const ticket=++request;
+      const active=()=>form.isConnected&&ticket===request;
+      form.locating=true;
+      locate.disabled=true;
+      message.textContent="正在获取位置，请允许浏览器访问定位…";
+      function fail(e){
+        if(!active())return;
+        display(form.devicePin,({1:"未获授权，请检查系统和浏览器的位置权限。",2:"暂时无法获取位置，请稍后重试。",3:"定位超时，请重试。"})[e.code]||"定位失败，请重试。");
+      }
+      try{
+        navigator.geolocation.getCurrentPosition(({coords})=>{
+          if(!active())return;
+          const pin=parseMapLinkCoordinates([coords.latitude,coords.longitude].join(","));
+          if(!pin)return fail({code:2});
+          display({...pin,accuracy:coords.accuracy,previous:form.devicePin?.previous||{lat:lat.value,lng:lng.value}});
+        },fail,{enableHighAccuracy:true,timeout:15000,maximumAge:0});
+      }catch(e){fail(e)}
+    };
+    form.addEventListener("input",e=>{
+      if(![link,address].includes(e.target))return;
+      if(form.devicePin)form.devicePin={...form.devicePin,previous:null};
+      else if(address){lat.value="";lng.value=""}
+    });
+  }
+
+  function poiLinks(place){
+    const pair=place.lat+","+place.lng;
+    return {
+      google:"https://www.google.com/maps/search/?api=1&query="+encodeURIComponent(pair),
+      amap:"https://uri.amap.com/marker?position="+place.lng+","+place.lat+"&coordinate=wgs84&name="+encodeURIComponent(place.name||"目的地")
+    };
+  }
+
+  function setupSightSearch(form){
+    const fields=form.elements;
+    const title=fields.namedItem("title"),location=fields.namedItem("location"),link=fields.namedItem("sightLocationLink");
+    const box=form.querySelector("[data-poi]"),status=box.querySelector("small"),preview=box.querySelector("div"),provider=box.querySelector("select");
+    const lat=fields.namedItem("lat"),lng=fields.namedItem("lng");
+    let map,marker,chosen;
+    const point=()=>parseMapLinkCoordinates([lat.value,lng.value].join(","));
+    function draw(){
+      const pin=form.devicePin||parseMapLinkCoordinates(link.value)||point();
+      preview.hidden=!pin;
+      provider.hidden=!pin||!!form.devicePin;
+      if(!pin||!window.L)return;
+      if(!map){
+        map=L.map(preview,{scrollWheelZoom:false,dragging:false,touchZoom:false,doubleClickZoom:false});
+        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"© OpenStreetMap contributors",maxZoom:19}).addTo(map);
+        marker=L.circleMarker(pin,{radius:9,color:"white",weight:3,fillColor:"#dd5926",fillOpacity:1}).addTo(map);
+      }
+      map.invalidateSize().setView(pin,16,{animate:false});
+      marker.setLatLng(pin);
+    }
+    form.drawSight=draw;
+    function fill(place,source){
+      if(!parseMapLinkCoordinates([place.lat,place.lng].join(",")))return;
+      chosen=place;
+      link.dataset.manual="";
+      if(source===title||!title.value.trim()||title.dataset.poi===title.value){
+        title.value=place.name;title.dataset.poi=title.value;
+      }
+      location.value=[...new Set([place.name,place.address||place.city].filter(Boolean))].join(" · ");
+      location.dataset.selectedLabel=location.value;
+      title.dataset.selectedLabel=title.value;
+      provider.value=/^(中国|中国大陆|China|CN)$/i.test(place.countryCode||place.country)?"amap":"google";
+      link.value=poiLinks(place)[provider.value];
+      if(form.devicePin)form.devicePin={...form.devicePin,previous:{lat:place.lat,lng:place.lng}};
+      else {lat.value=place.lat;lng.value=place.lng}
+      status.textContent=form.devicePin?"已填入备用链接，现场定位优先。":"已匹配 "+place.name+"，可在下方核对位置。";
+      draw();
+    }
+    form.fillSight=fill;
+    form.poiStatus=status;
+    provider.value=link.value.includes("amap.com")?"amap":"google";
+    provider.onchange=()=>{
+      const pin=parseMapLinkCoordinates(link.value)||point();
+      if(pin)link.value=poiLinks({...pin,name:chosen?.name||location.value})[provider.value];
+    };
+    link.addEventListener("input",()=>{
+      ++placeSearchSerial;
+      link.dataset.manual=link.value?"1":"";
+      chosen=null;
+      if(!form.devicePin){lat.value="";lng.value=""}
+      provider.value=link.value.includes("amap.com")?"amap":"google";
+      status.textContent=parseMapLinkCoordinates(link.value)?"已从链接读取位置。":"可手动填写带坐标的地图链接。";
+      draw();
+    });
+    for(const input of [title,location])input.addEventListener("input",()=>{
+      if(location.dataset.placeFilter!=="attraction")return;
+      if((input===location&&!link.dataset.manual)||chosen&&title.dataset.poi){
+        link.value="";chosen=null;
+        if(!form.devicePin){lat.value="";lng.value=""}
+        if(input===title)location.value="";
+        draw();
+      }
+      input.dataset.selectedLabel="";
+      status.textContent="输入景点名称，选择匹配地点或手动填写。";
+    });
+    draw();
+  }
+
   function updateSightLink(form) {
+    if(form?.devicePin)return;
     if (!form) return;
     const link = form.querySelector('input[name="sightLocationLink"]');
     const lat = form.querySelector('input[name="lat"]');
@@ -4673,7 +4912,17 @@
 
             <div class="form-field full" data-type-fields="sight,shopping,food,other">
               <label>地点链接</label>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px">
+                <a class="button button-soft button-small" style="min-height:40px;text-decoration:none;flex:1 1 145px" href="https://www.google.com/maps" target="_blank" rel="noopener noreferrer">${icon("map")} Google 地图搜索 ↗</a>
+                <a class="button button-soft button-small" style="min-height:40px;text-decoration:none;flex:1 1 130px" href="https://ditu.amap.com/ssr/search" target="_blank" rel="noopener noreferrer">${icon("pin")} 高德地图搜索 ↗</a>
+              </div>
               <input class="form-control" name="sightLocationLink" type="url" value="${attr(item.mapLink || "")}" placeholder="粘贴高德、Google、Yandex 或 2GIS 地点链接">
+              <section data-poi data-type-fields="sight" style="margin:8px 0">
+                <small role="status" style="font-size:13px;line-height:1.6">输入景点名可自动匹配，也可手动粘贴链接。</small>
+                <select aria-label="地图链接类型" hidden style="margin:6px;padding:6px;border:1px solid #aac1b7;border-radius:8px"><option value="google">Google Maps</option><option value="amap">高德地图</option></select>
+                <div hidden style="height:170px;border-radius:12px;isolation:isolate;z-index:0;background:#ddebe6"></div>
+              </section>
+              ${positionTools()}
             </div>
 
             <div class="form-field" data-type-fields="sight,shopping">
@@ -4699,6 +4948,8 @@
         </div>
       </form>
     `);
+    bindPosition($('form[data-form="item"]'),item);
+    setupSightSearch($('form[data-form="item"]'));
     window.setTimeout(() => {
       updateItemFormForType(item.type);
       const sightLink = $('form[data-form="item"] input[name="sightLocationLink"]');
@@ -4833,14 +5084,14 @@
           <div class="form-grid">
             <div class="form-field full">
               <label>城市名称 <span>*</span></label>
-              <input class="form-control" name="name" required data-place-autocomplete="city-record" data-place-filter="city" autocomplete="off" placeholder="例如：圣彼得堡">
+              <input class="form-control" name="name" required data-place-autocomplete="city-record" data-place-filter="city" autocomplete="off" placeholder="例如：杭州">
               <input type="hidden" name="lat" value="">
               <input type="hidden" name="lng" value="">
               <input type="hidden" name="tz" value="">
             </div>
             <div class="form-field full">
               <label>国家 / 地区</label>
-              <input class="form-control" name="country" placeholder="例如：俄罗斯">
+              <input class="form-control" name="country" placeholder="例如：中国">
             </div>
           </div>
         </div>
@@ -4860,7 +5111,7 @@
       return;
     }
     const city = project.cities.find((entry) => entry.id === cityId) || project.cities[0];
-    const cityDays = project.days.filter((day) => day.cityId === city.id).sort((a, b) => a.date.localeCompare(b.date));
+    const cityDays = project.days.filter((day) => day.cityId === city.id).sort((a, b) => (a.date||"").localeCompare(b.date||""));
     const defaultDate = cityDays.length ? addDays(cityDays[cityDays.length - 1].date, 1) : project.startDate;
     openModal(`
       ${modalHeader(`给${city.name}添加一天`, "日期必须位于整个旅行周期内；不同城市可以拥有相同日期，用来记录中转日。", "ADD CITY DAY")}
@@ -4879,7 +5130,7 @@
             </div>
             <div class="form-field full">
               <label>这一天的主题 <span>*</span></label>
-              <input class="form-control" name="title" required placeholder="例如：抵达摩尔曼斯克">
+              <input class="form-control" name="title" required placeholder="例如：西湖漫步">
             </div>
             <div class="form-field full">
               <label>当天小记</label>
@@ -4927,6 +5178,7 @@
             <div class="form-field full">
               <label>酒店地址 <span>*</span></label>
               <input class="form-control" name="address" required data-place-autocomplete="accommodation-address" data-place-filter="lodging" autocomplete="off" value="${attr(stay.address || "")}" placeholder="输入酒店名称或完整地址">
+              ${positionTools()}
             </div>
             <div class="form-field full">
               <div class="item-map-preview" data-accommodation-preview></div>
@@ -4959,6 +5211,7 @@
         </div>
       </form>
     `);
+    bindPosition($('form[data-form="accommodation"]'),stay);
     window.setTimeout(() => updateAccommodationMapPreview($('form[data-form="accommodation"]')), 30);
   }
 
@@ -4966,6 +5219,7 @@
     if (!form) return;
     const preview = form.querySelector("[data-accommodation-preview]");
     if (!preview) return;
+    if(form.devicePin){preview.textContent="住宿将使用现场位置";return}
     const location = form.querySelector('input[name="address"]')?.value?.trim() || "";
     const lat = form.querySelector('input[name="lat"]')?.value?.trim() || "";
     const lng = form.querySelector('input[name="lng"]')?.value?.trim() || "";
@@ -5337,11 +5591,13 @@
       case "fit-map":
         if (project) fitHierarchyMap(project);
         break;
+      case "download-schedule":
+        downloadSchedule(activeProject());break;
       case "download-poster-png":
-        downloadJourneyPoster("png");
+        downloadJourneyPoster("png").catch(()=>toast("图片导出失败，请重试","!"));
         break;
       case "download-poster-svg":
-        downloadJourneyPoster("svg");
+        downloadJourneyPoster("svg").catch(()=>toast("地图导出失败，请重试","!"));
         break;
       case "select-map-item": {
         if (!project) return;
@@ -5441,7 +5697,7 @@
         changeDayIds.has(day.id);
       return hasContent;
     });
-    project.days.sort((a, b) => a.date.localeCompare(b.date));
+    project.days.sort((a, b) => (a.date||"").localeCompare(b.date||""));
   }
 
   async function handleSubmit(event) {
@@ -5455,7 +5711,9 @@
     if (!form) return;
     event.preventDefault();
     const type = form.dataset.form;
+    if(form.locating){toast("正在定位，请稍后保存","…");return}
     const fd = new FormData(form);
+    const devicePin=fd.get("type")==="transport"?null:form.devicePin||null;
     const project = activeProject();
 
     if (type === "new-project") {
@@ -5651,12 +5909,12 @@
       let resolvedLat = String(fd.get("lat") || "").trim();
       let resolvedLng = String(fd.get("lng") || "").trim();
       let resolvedCountry = String(fd.get("country") || "").trim();
-      const linkedPin = parseMapLinkCoordinates(fd.get("sightLocationLink")) || parseMapLinkCoordinates(locationValue);
+      const linkedPin = devicePin || parseMapLinkCoordinates(fd.get("sightLocationLink")) || parseMapLinkCoordinates(locationValue);
       if (linkedPin) {
         resolvedLat = linkedPin.lat;
         resolvedLng = linkedPin.lng;
       }
-      if (locationValue && (!resolvedLat || !resolvedLng)) {
+      if (itemType!=="sight" && !devicePin && locationValue && (!resolvedLat || !resolvedLng)) {
         const filter = itemType === "food" ? "food" : itemType === "sight" ? "attraction" : itemType === "shopping" ? "shopping" : "";
         const geocoded = await searchRemotePlaces(locationValue, filter || "attraction");
         if (geocoded[0]) {
@@ -5672,7 +5930,7 @@
         type: itemType,
         subtype: itemType === "transport" ? firstSegment?.mode || "other" : "",
         transportSegments,
-        title: String(fd.get("title") || "").trim() || (itemType === "transport" ? autoTransportTitle : itemType === "sight" ? locationValue : ""),
+        title: String(fd.get("title") || "").trim() || (itemType === "transport" ? autoTransportTitle : itemType === "sight" ? locationValue || (devicePin?"现场景点":"") : ""),
         location: locationValue || (itemType === "transport" ? [firstSegment?.from, lastSegment?.to].filter(Boolean).join(" → ") : ""),
         notes: String(fd.get("notes") || "").trim(),
         plannedCost: itemType === "transport" ? segmentCost : priceAmount,
@@ -5685,6 +5943,7 @@
         plannedDuration: itemType === "transport" ? segmentDuration : 0,
         actualDuration: 0,
         status: found?.item.status || "planned",
+        devicePin,
         lat: resolvedLat,
         lng: resolvedLng,
         country: itemType === "transport" ? firstSegment?.fromCountry || "" : resolvedCountry,
@@ -5754,7 +6013,7 @@
         items: []
       };
       project.days.push(day);
-      project.days.sort((a, b) => a.date.localeCompare(b.date));
+      project.days.sort((a, b) => (a.date||"").localeCompare(b.date||""));
       state.activeDayId = day.id;
       saveState();
       closeModal();
@@ -5775,12 +6034,12 @@
       const accommodationAddress = String(fd.get("address") || "").trim();
       let accommodationLat = String(fd.get("lat") || "").trim();
       let accommodationLng = String(fd.get("lng") || "").trim();
-      const hotelPin = parseMapLinkCoordinates(accommodationAddress);
+      const hotelPin = devicePin || parseMapLinkCoordinates(accommodationAddress);
       if (hotelPin) {
         accommodationLat = hotelPin.lat;
         accommodationLng = hotelPin.lng;
       }
-      if (accommodationAddress && (!accommodationLat || !accommodationLng)) {
+      if (!devicePin && accommodationAddress && (!accommodationLat || !accommodationLng)) {
         const geocoded = await searchRemotePlaces(accommodationAddress, "lodging");
         if (geocoded[0]) {
           accommodationLat = geocoded[0].lat;
@@ -5794,6 +6053,7 @@
         id: city.accommodation?.id || uid("stay"),
         hotelName: String(fd.get("hotelName") || "").trim(),
         address: accommodationAddress,
+        devicePin,
         lat: accommodationLat,
         lng: accommodationLng,
         checkInDate,
@@ -6440,7 +6700,7 @@
 
     document.addEventListener("focusin", (event) => {
       const input = event.target.closest?.("[data-place-autocomplete]");
-      if (input) showPlaceSuggestions(input);
+      if (input && input.dataset.placeFilter!=="attraction") showPlaceSuggestions(input);
     });
 
     document.addEventListener("focusout", (event) => {

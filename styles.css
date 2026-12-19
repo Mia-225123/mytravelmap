@@ -3739,8 +3739,9 @@ body.travel-mode .live-record-card {
     padding: 13px 12px;
   }
 
-  .plan-menu {
-    display: none;
+  .plan-menu {display:flex;flex:none;align-self:flex-start}
+  .plan-menu-button {
+    width:38px;height:38px;background:var(--sage-soft);color:var(--forest);
   }
 
   .plan-meta {
@@ -8044,4 +8045,27 @@ body[data-theme],body.auth-locked {
   .scene-sample > .scene-art {height:78px;}
   .scene-dialog .modal-footer {padding:10px;}
   .scene-dialog .modal-footer button {padding:8px;font-size:12px;}
+}
+
+.atlas header>div{display:flex;gap:8px;flex-wrap:wrap}
+.atlas nav.day-picker{padding-top:0;gap:7px}
+.atlas .day-picker:empty{display:none}
+.atlas .day-picker button{font-size:13px;border-style:dashed}
+.atlas .day-picker button.current{background:#a84714;border-color:#a84714}
+.atlas .route-key{pointer-events:none;font-size:12px;max-width:90%}
+.atlas .map-note{padding:8px 20px;background:#fff3df;color:#874312;font-size:13px}
+.atlas .map-note:empty{display:none}
+.modal .currency-input-pair{display:flex;flex-wrap:wrap;min-width:0;gap:6px}
+.modal .currency-input-pair .form-control{min-width:0;flex:1 1 105px;width:100%;font-size:13px;padding-inline:8px}
+.modal .currency-input-pair select.form-control{flex-basis:120px}
+.modal .form-field:has(.currency-input-pair){grid-column:1/-1}
+@media(min-width:681px){
+.modal .transport-leg-row:not(.local-mode){grid-template-columns:24px repeat(3,minmax(0,1fr)) 28px;gap:10px 7px}
+.modal .transport-leg-row:not(.local-mode) label:nth-of-type(-n+3){grid-column:auto}
+.modal .transport-leg-row:not(.local-mode) label:nth-of-type(4){grid-column:2}
+.modal .transport-leg-row:not(.local-mode) label:nth-of-type(5){grid-column:3/5}
+.modal .transport-leg-row:not(.local-mode) [data-cost-field]{grid-column:2/5}
+.modal .transport-leg-row:not(.local-mode) .transport-leg-remove{grid-column:5;grid-row:1}
+.modal .transport-leg-row .form-control{min-width:0;font-size:13px}
+.modal .transport-leg-row label>span{font-size:12px}
 }
